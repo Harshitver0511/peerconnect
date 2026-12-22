@@ -1,0 +1,9 @@
+{
+  "id": "monte_carlo_pi",
+  "version": 1,
+  "name": "Monte Carlo Pi",
+  "description": "Estimate pi using independently seeded batches of random points.",
+  "requirements": { "cpuSlots": 1, "ramMiB": 128, "gpu": false },
+  "maxSamplesPerTask": 20000000,
+  "maxInputBytes": 0
+}

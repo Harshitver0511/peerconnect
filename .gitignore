@@ -1,0 +1,11 @@
+node_modules/
+.runtime/
+dist/
+out/
+*.sqlite*
+*.log
+.peermesh-dev/
+__pycache__/
+.venv/
+.pytest_cache/
+
