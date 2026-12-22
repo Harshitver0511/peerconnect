@@ -20,23 +20,72 @@ function WorkerCard({ worker }: { worker: Telemetry | null }) {
   </Panel>;
 }
 function NodeCard({ peer, command }: { peer: Peer; command: Command }) { return <div className="node-card"><div className="node-heading"><div className="device-icon">▣</div><div><h3>{peer.alias}</h3><p className="mono">{short(peer.fingerprint)}</p></div><Badge tone={peer.state === 'Available' ? 'good' : peer.state === 'Busy' ? 'accent' : 'neutral'}>{peer.state}</Badge></div><div className="node-details"><span>CPU slots <b>{peer.caps?.cpuSlots ?? '—'}</b></span><span>Memory cap <b>{peer.caps ? `${peer.caps.ramMiB} MiB` : '—'}</b></span><span>Route <b>{peer.route}</b></span></div><button className="button subtle" onClick={() => command('disconnect', peer.fingerprint)}>Disconnect</button></div>; }
+function NearbyComputers({ state, command }: { state: MeshState; command: Command }) {
+  const [selected, setSelected] = useState<string | null>(null);
+  const [pin, setPin] = useState('');
+  const [connecting, setConnecting] = useState(false);
+  const peers = [...state.nearby].sort((a, b) => a.alias.localeCompare(b.alias));
+
+  return <Panel title="Nearby computers" subtitle={`${peers.length} PeerMesh ${peers.length === 1 ? 'computer' : 'computers'} sharing on your local network.`} action={<button className="button subtle" onClick={() => command('refreshDiscovery')}>Refresh</button>}>
+    {peers.length === 0 ? <Empty title="Looking for nearby computers" text="Open PeerMesh on other computers connected to the same network and start sharing." /> : <div className="list">
+      {peers.map(peer => {
+        const connection = state.nodes.find(node => node.fingerprint === peer.fingerprint);
+        const known = state.knownPeers.some(knownPeer => knownPeer.fingerprint === peer.fingerprint && knownPeer.trusted);
+        const expanded = selected === peer.fingerprint && !connection && state.role === 'host' && peer.supportsPin;
+        return <div key={peer.fingerprint} className="discovered-peer">
+          <div className="list-row">
+            <div className="device-icon">▣</div>
+            <div className="grow">
+              <h3>{peer.alias}</h3>
+              <p>{peer.addresses.join(' · ')}</p>
+              <p className="mono">Device ID {short(peer.fingerprint)}</p>
+            </div>
+            <Badge tone={connection?.caps ? 'good' : 'neutral'}>{connection ? connection.state : !peer.supportsPin ? 'Update required' : known ? 'Known device' : 'Discovered'}</Badge>
+            {state.role === 'host' && !connection && peer.supportsPin && <button className="button secondary" disabled={connecting} onClick={() => { setSelected(expanded ? null : peer.fingerprint); setPin(''); }}>{expanded ? 'Cancel' : 'Connect'}</button>}
+          </div>
+          {expanded && <form className="pin-form" onSubmit={async event => {
+            event.preventDefault();
+            setConnecting(true);
+            try { await command('connectPin', { fingerprint: peer.fingerprint, pin }); }
+            finally { setConnecting(false); setPin(''); setSelected(null); }
+          }}>
+            <div>
+              <h3>Connect to {peer.alias}</h3>
+              <p className="muted">Match the device ID with the Share screen and enter its PIN.</p>
+            </div>
+            <label>Four-digit PIN<input className="pin-input" type="text" inputMode="numeric" autoComplete="off" pattern="[0-9]{4}" maxLength={4} placeholder="0000" aria-label="Four-digit PIN" value={pin} disabled={connecting} onChange={event => setPin(event.target.value.replace(/\D/g, '').slice(0, 4))} required autoFocus /></label>
+            <button className="button primary" disabled={connecting || pin.length !== 4}>{connecting ? 'Connecting…' : 'Connect with PIN'}</button>
+          </form>}
+        </div>;
+      })}
+    </div>}
+  </Panel>;
+}
 function Overview({ state, command, navigate }: { state: MeshState; command: Command; navigate: (page: Page) => void }) {
   const active = state.nodes.filter(node => node.caps);
   const current = state.jobs.find(job => job.state === 'active');
   return <><div className="page-head"><div><p className="eyebrow">YOUR WORKSPACE</p><h1>{state.role === 'host' ? 'Cluster overview' : 'Share resources'}</h1><p>{state.role === 'host' ? 'Connect trusted computers and distribute supported workloads.' : 'Choose how much of this device to lend to a trusted host.'}</p></div>{state.role === 'host' && <button className="button primary" onClick={() => navigate('Peers')}>＋ Connect peer</button>}</div>
     {state.role === 'host' ? <><div className="metrics"><Metric label="Connected providers" value={active.length} detail={`${state.nodes.length - active.length} awaiting approval`} /><Metric label="Shared CPU slots" value={active.reduce((n, p) => n + (p.caps?.cpuSlots || 0), 0)} detail="Approved provider capacity" /><Metric label="Active jobs" value={current ? '1' : '0'} detail={`${state.jobs.filter(j => j.state === 'completed').length} completed`} /></div>
-      <Panel title="Cluster devices" subtitle="Each provider has its own resource budget." action={<button className="button subtle" disabled={!state.nodes.length} onClick={() => command('disconnectAll')}>Disconnect all</button>}>
-        {state.nodes.length ? <div className="nodes">{state.nodes.map(peer => <NodeCard key={peer.fingerprint} peer={peer} command={command} />)}</div> : <Empty title="Your cluster is ready to connect" text="Ask a friend to open Share mode and send you their invitation." action={<button className="button secondary" onClick={() => navigate('Peers')}>Find or invite a peer</button>} />}
-      </Panel><div className="two-col"><WorkerCard worker={state.worker} /><Panel title="Current workload" subtitle="Registered CPU tasks"><div className="workload"><div className="workload-icon">π</div><div><h3>Monte Carlo Pi</h3><p>Independent seeded simulation batches.</p></div></div>{current ? <JobProgress job={current} /> : <p className="muted">No active job.</p>}<button className="button secondary" onClick={() => navigate('Jobs')}>{current ? 'View job' : 'Create job'} →</button></Panel></div></> : <><ShareConsole state={state} command={command} /><WorkerCard worker={state.worker} /></>}
+      {state.nodes.length > 0 && <Panel title="Cluster devices" subtitle="Each provider has its own resource budget." action={<button className="button subtle" onClick={() => command('disconnectAll')}>Disconnect all</button>}>
+        <div className="nodes">{state.nodes.map(peer => <NodeCard key={peer.fingerprint} peer={peer} command={command} />)}</div>
+      </Panel>}
+      <NearbyComputers state={state} command={command} />
+      <div className="two-col"><WorkerCard worker={state.worker} /><Panel title="Current workload" subtitle="Registered CPU tasks"><div className="workload"><div className="workload-icon">π</div><div><h3>Monte Carlo Pi</h3><p>Independent seeded simulation batches.</p></div></div>{current ? <JobProgress job={current} /> : <p className="muted">No active job.</p>}<button className="button secondary" onClick={() => navigate('Jobs')}>{current ? 'View job' : 'Create job'} →</button></Panel></div></> : <><ShareConsole state={state} command={command} /><WorkerCard worker={state.worker} /></>}
   </>;
 }
 function ShareConsole({ state, command }: { state: MeshState; command: Command }) {
   const [limits, setLimits] = useState<Caps>(state.caps);
   const sharing = state.share;
   return <div className="two-col"><Panel title="Sharing session" subtitle="Provider permission and connection status" action={<Badge tone={sharing ? 'good' : 'neutral'}>{sharing?.state || 'Offline'}</Badge>}>
-    {sharing ? <><div className="sharing-banner"><span className="large-dot"/><div><h3>{sharing.host ? `Sharing with ${sharing.host}` : 'Waiting for a host'}</h3><p>{sharing.host ? `Verified ${short(sharing.hostFingerprint || '')}` : 'Send the invitation to your intended host.'}</p></div></div>
-      {sharing.invitation && <div className="invitation"><label>Single-use invitation</label><code>{sharing.invitation}</code><div className="row"><button className="button primary" onClick={() => command('copyInvitation')}>Copy invitation</button><span className="muted">Expires {time(new Date(sharing.expires!).toISOString())}</span></div></div>}
-      {!sharing.host && !sharing.invitation && !state.pairing && <button className="button secondary" onClick={() => command('newInvitation')}>Generate invitation</button>}
+    {sharing ? <><div className="sharing-banner"><span className="large-dot"/><div><h3>{sharing.host ? `Sharing with ${sharing.host}` : 'Discoverable on your network'}</h3><p>{sharing.host ? `Verified ${short(sharing.hostFingerprint || '')}` : 'A host can select this computer and enter its PIN.'}</p></div></div>
+      {sharing.pin && <div className="pairing-pin-card">
+        <label>Pairing PIN</label>
+        <div className="pin-display" aria-label={`Pairing PIN ${sharing.pin}`}>{[...sharing.pin].map((digit, index) => <span key={index}>{digit}</span>)}</div>
+        <div className="pin-identity"><span>{state.alias}</span><code className="mono">Device ID {short(state.fingerprint)}</code></div>
+        <div className="pin-meta"><span>Expires {time(new Date(sharing.expires!).toISOString())}</span><span>{sharing.attemptsRemaining} attempts left</span></div>
+        <div className="row"><button className="button primary" onClick={() => command('copyPin')}>Copy PIN</button><button className="button secondary" onClick={() => command('newPin')}>New PIN</button></div>
+      </div>}
+      {!sharing.host && !sharing.pin && !state.pairing && <div className="pin-expired"><p className="muted">Your PIN expired or was used. Generate a new one to accept a connection.</p><button className="button secondary" onClick={() => command('newPin')}>Generate PIN</button></div>}
       {sharing.host && <div className="row"><button className="button secondary" onClick={() => command('pause', sharing.state !== 'Paused')}>{sharing.state === 'Paused' ? 'Resume' : 'Pause'}</button><button className="button danger" onClick={() => command('stopSharing')}>Emergency stop</button></div>}
     </> : <Empty title="Sharing is off" text="Your computer will become discoverable when you explicitly start sharing." action={<button className="button primary" onClick={() => command('startSharing', limits)}>Start sharing</button>} />}
   </Panel><Panel title="Resource policy" subtitle="Limits are enforced on this device.">
@@ -44,10 +93,8 @@ function ShareConsole({ state, command }: { state: MeshState; command: Command }
   </Panel></div>;
 }
 function Peers({ state, command }: { state: MeshState; command: Command }) {
-  const [invitation, setInvitation] = useState('');
-  return <><div className="page-head"><div><p className="eyebrow">NETWORK</p><h1>Peers</h1><p>Discover nearby computers and verify invitations.</p></div></div>
-    {state.role === 'host' && <Panel title="Connect with an invitation" subtitle="Paste the code generated by the provider's Share console."><form className="form" onSubmit={event => { event.preventDefault(); command('connect', invitation.trim()); }}><label>PeerMesh invitation<textarea rows={3} placeholder="peermesh:…" value={invitation} onChange={event => setInvitation(event.target.value)} required /></label><button className="button primary" disabled={!invitation.trim()}>Connect securely</button></form></Panel>}
-    <Panel title="Nearby devices" subtitle="Discovered devices are unverified until paired."><div className="list">{state.nearby.length ? state.nearby.map(peer => <div className="list-row" key={peer.fingerprint}><div className="device-icon">▣</div><div className="grow"><h3>{peer.alias}</h3><p className="mono">{short(peer.fingerprint)}</p></div><Badge>Unverified</Badge></div>) : <Empty title="No nearby providers" text="Only devices currently advertising on your local network appear here." />}</div></Panel>
+  return <><div className="page-head"><div><p className="eyebrow">NETWORK</p><h1>Peers</h1><p>Discover computers sharing on your network and connect with their PIN.</p></div></div>
+    <NearbyComputers state={state} command={command} />
     <Panel title="Connected peers" subtitle="Direct encrypted sessions"><div className="nodes">{state.nodes.map(peer => <NodeCard key={peer.fingerprint} peer={peer} command={command}/>)}</div>{!state.nodes.length && <p className="muted">No active connections.</p>}</Panel>
     <Panel title="Known devices"><div className="list">{state.knownPeers.map(peer => <div className="list-row" key={peer.fingerprint}><div className="grow"><h3>{peer.alias}</h3><p className="mono">{short(peer.fingerprint)}</p></div><button className="button subtle danger-text" onClick={() => command('revoke', peer.fingerprint)}>Revoke</button></div>)}</div>{!state.knownPeers.length && <p className="muted">Your approved devices will appear here.</p>}</Panel>
   </>;
@@ -91,7 +138,7 @@ function PairingDialog({ state, command }: { state: MeshState; command: Command 
 function App() {
   const [state, setState] = useState<MeshState | null>(null); const [page, setPage] = useState<Page>('Overview'); const [error, setError] = useState(''); const [notice, setNotice] = useState('');
   useEffect(() => { const off = window.peerMesh.subscribe(setState); window.peerMesh.command('snapshot').then(response => setState(response.state)).catch(error => setError(error.message)); return off; }, []);
-  const command: Command = async (name, input) => { setError(''); setNotice(''); try { const response = await window.peerMesh.command(name, input); setState(response.state); if (!response.ok) setError(response.error || 'Operation failed'); else if (name === 'copyInvitation') setNotice('Invitation copied to clipboard.'); else if (name === 'caps' || name === 'alias') setNotice('Settings saved.'); } catch (error) { setError(error instanceof Error ? error.message : 'Operation failed'); } };
+  const command: Command = async (name, input) => { setError(''); setNotice(''); try { const response = await window.peerMesh.command(name, input); setState(response.state); if (!response.ok) setError(response.error || 'Operation failed'); else if (name === 'copyPin') setNotice('PIN copied to clipboard.'); else if (name === 'copyInvitation') setNotice('Invitation copied to clipboard.'); else if (name === 'caps' || name === 'alias') setNotice('Settings saved.'); } catch (error) { setError(error instanceof Error ? error.message : 'Operation failed'); } };
   if (!state) return <div className="loading"><div className="logo-symbol">✳</div><h1>PeerMesh</h1><p>{error || 'Starting local services…'}</p></div>;
   return <div className="app">
     <aside className="sidebar">

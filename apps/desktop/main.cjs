@@ -56,7 +56,10 @@ async function initialize() {
   ]);
   const identity = loadIdentity(generateIdentity, certificateFingerprint);
   if (identitySmoke) { console.log(JSON.stringify({ fingerprint: identity.fingerprint, encrypted: true })); app.exit(0); return; }
-  controller = new MeshController({ directory: app.getPath('userData'), identity, deviceAlias: hostname().slice(0, 48), discovery: !smoke });
+  controller = new MeshController({
+    directory: app.getPath('userData'), identity, deviceAlias: hostname().slice(0, 48), discovery: !smoke,
+    ...(smoke ? { listenAddress: '127.0.0.1', dialAddresses: () => ['127.0.0.1'] } : {}),
+  });
   const commands = {
     snapshot: () => controller.snapshot(),
     role: value => controller.setRole(value),
@@ -67,6 +70,7 @@ async function initialize() {
       return controller.startSharing();
     },
     newInvitation: () => controller.newInvitation(),
+    newPin: () => controller.newInvitation(),
     stopSharing: () => controller.stopSharing(),
     pair: value => {
       if (typeof value?.id !== 'string' || typeof value?.approved !== 'boolean') throw new Error('Invalid pairing decision');
@@ -77,6 +81,8 @@ async function initialize() {
       return controller.pauseSharing(value);
     },
     connect: value => controller.connect(value),
+    connectPin: value => controller.connectPin(value),
+    refreshDiscovery: () => controller.refreshDiscovery(),
     disconnect: value => controller.disconnect(value),
     disconnectAll: () => controller.disconnectAll(),
     revoke: value => {
@@ -96,6 +102,11 @@ async function initialize() {
       if (!invitation) throw new Error('No active invitation');
       clipboard.writeText(invitation);
     },
+    copyPin: () => {
+      const pin = controller.snapshot().share?.pin;
+      if (!pin) throw new Error('No active pairing PIN');
+      clipboard.writeText(pin);
+    },
     exportResult: async value => {
       const job = controller.snapshot().jobs.find(job => job.id === value && job.state === 'completed');
       if (!job) throw new Error('Completed job not found');
@@ -112,7 +123,7 @@ async function initialize() {
   window = new BrowserWindow({
     width: 1240, height: 850, minWidth: 850, minHeight: 620, show: !smoke,
     backgroundColor: '#10151a', title: 'PeerMesh', autoHideMenuBar: true, icon: path.join(__dirname, 'icon.png'),
-    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true },
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, backgroundThrottling: !smoke, offscreen: smoke },
   });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', event => event.preventDefault());
@@ -124,6 +135,7 @@ async function initialize() {
   });
   await window.loadFile(path.join(root, 'dist/desktop/index.html'));
   if (smoke) {
+    const originalCaps = controller.settings;
     const renderer = await window.webContents.executeJavaScript(`(async () => {
       const bridge = window.peerMesh;
       if (typeof bridge !== 'object') throw new Error('Preload bridge unavailable');
@@ -142,12 +154,18 @@ async function initialize() {
       const initial = await call('snapshot');
       await call('role', 'host');
       await waitForText('Cluster overview');
-      await call('role', 'share');
-      await waitForText('Share resources');
-      await call('role', 'host');
-      await waitForText('Cluster overview');
+      await waitForText('Nearby computers');
       const edited = await call('alias', 'Desktop smoke test');
       await call('alias', initial.alias);
+      await call('role', 'share');
+      await waitForText('Share resources');
+      const sharing = await call('startSharing', { ...initial.caps, pluggedOnly: false });
+      if (!/^[0-9]{4}$/.test(sharing.share?.pin)) throw new Error('Provider did not generate a four-digit PIN');
+      await waitForText('Pairing PIN');
+      await waitForText(sharing.share.pin);
+      const regenerated = await call('newPin');
+      if (!/^[0-9]{4}$/.test(regenerated.share?.pin) || regenerated.share.pin === sharing.share.pin) throw new Error('PIN regeneration failed');
+      await waitForText(regenerated.share.pin);
       return {
         bridge: typeof bridge,
         require: typeof require,
@@ -155,8 +173,20 @@ async function initialize() {
         worker: initial.worker?.status,
         roleSwitch: true,
         aliasEdit: edited.alias === 'Desktop smoke test',
+        pinFlow: document.querySelector('.pin-display')?.textContent === regenerated.share.pin,
+        nearbyList: true,
       };
     })()`);
+    await new Promise(resolve => setTimeout(resolve, 250));
+    const pinScreenshot = await window.webContents.capturePage();
+    fs.writeFileSync(path.join(app.getPath('userData'), 'smoke-pin.png'), pinScreenshot.toPNG());
+    const cleanup = await window.webContents.executeJavaScript(`(async () => {
+      const stopped = await window.peerMesh.command('stopSharing');
+      const caps = await window.peerMesh.command('caps', ${JSON.stringify(originalCaps)});
+      const host = await window.peerMesh.command('role', 'host');
+      return stopped.ok && stopped.state.share === null && caps.ok && host.ok && host.state.role === 'host';
+    })()`);
+    renderer.pinFlow = renderer.pinFlow && cleanup;
     const preferences = window.webContents.getLastWebPreferences();
     const result = {
       renderer, sandbox: preferences.sandbox, contextIsolation: preferences.contextIsolation,
@@ -165,7 +195,7 @@ async function initialize() {
     };
     fs.writeFileSync(path.join(app.getPath('userData'), 'smoke-report.json'), JSON.stringify(result, null, 2));
     console.log(JSON.stringify(result));
-    if (renderer.bridge !== 'object' || renderer.require !== 'undefined' || renderer.process !== 'undefined' || !renderer.roleSwitch || !renderer.aliasEdit || !result.sandbox || !result.contextIsolation || result.nodeIntegration || result.worker !== 'ready') process.exitCode = 1;
+    if (renderer.bridge !== 'object' || renderer.require !== 'undefined' || renderer.process !== 'undefined' || !renderer.roleSwitch || !renderer.aliasEdit || !renderer.pinFlow || !renderer.nearbyList || !result.sandbox || !result.contextIsolation || result.nodeIntegration || result.worker !== 'ready') process.exitCode = 1;
     if (!process.exitCode) {
       await new Promise(resolve => setTimeout(resolve, 250));
       const screenshot = await window.webContents.capturePage();

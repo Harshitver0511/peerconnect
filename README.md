@@ -41,14 +41,16 @@ Each profile keeps a separate local encrypted identity and SQLite journal under 
 
 ## Try the first workload
 
-1. Open Share mode on a provider. Set its resource limits and select **Start sharing**.
-2. Copy the single-use invitation and communicate the device fingerprints with your intended friend.
-3. Open Host mode on the other instance or device. Go to **Peers**, paste the invitation and select **Connect securely**.
+1. Open Share mode on a provider. Set its resource limits and select **Start sharing**. A four-digit PIN appears on the Share screen.
+2. Open Host mode on the other computer on the same local network. Every discoverable PeerMesh computer sharing on that network appears under **Nearby computers** on the overview and Peers pages.
+3. Select **Connect** next to the intended computer, compare the device ID on the provider's screen, enter its four-digit PIN and select **Connect with PIN**.
 4. Verify the host fingerprint in the provider's approval dialog and explicitly approve the request. Repeat with other providers if available.
 5. In **Jobs**, select the Monte Carlo Pi workload, enter samples, partitions and seed, review the plan and confirm it.
 6. Compare the result with the local baseline using the same parameters. Stop sharing at any time from the provider console or tray.
 
-The desktop smoke tests verify Electron startup, restricted renderer IPC, role changes, alias editing, worker readiness and encrypted identity persistence. The normal integration test verifies real TLS loopback connections, two approved providers and actual Python worker processes. Physical-device LAN operation remains the next gate.
+The PIN is single-use, expires after two minutes and allows at most five attempts per generated code. Select **New PIN** when it expires or the attempt limit is reached. Both devices need the updated PeerMesh version. PIN authentication uses OPAQUE over fingerprint-checked TLS, with the proof bound to the individual TLS session and explicit provider consent. [OPAQUE protocol specification](https://www.rfc-editor.org/rfc/rfc9807.html), [implementation documentation](https://opaque-auth.com/docs/get-started/add-to-existing-project).
+
+The desktop smoke tests verify Electron startup, restricted renderer IPC, role changes, PIN display and regeneration, the nearby list, alias editing, worker readiness and encrypted identity persistence. The normal integration tests verify real TLS connections, mDNS discovery, PIN authentication, two approved providers and actual Python worker processes. The user confirmed first physical-device LAN pairing and remote execution using the earlier invitation flow. The exported 1,000,000-sample Monte Carlo job with four partitions and seed 42 matched the independently recomputed result exactly. The updated PIN workflow is verified through automated local integration and remains to be tested on the two physical computers.
 
 ## Verification commands
 
@@ -81,4 +83,4 @@ npm run benchmark
 
 ## Development maturity
 
-This is an early development prototype. The current approved workload is deterministic Monte Carlo Pi. Direct TLS is the provisional transport pending the libp2p compatibility investigation. Physical LAN, measured hardware limits, durable reconnection, file transfer, WAN, GPU adapters, official ChatGPT sign-in and signed installers are tracked as open work. See [TODO.md](TODO.md) for the status and release gates.
+This is an early development prototype. The current approved workload is deterministic Monte Carlo Pi. The desktop uses direct TLS, verified in the first physical LAN test. The [libp2p compatibility experiment](experiments/libp2p/README.md) passed locally, and integration of the adapter remains planned. Larger physical LAN tests, measured hardware limits, durable reconnection, file transfer, WAN, GPU adapters, official ChatGPT sign-in and signed installers are tracked as open work. See [TODO.md](TODO.md) for the status and release gates.

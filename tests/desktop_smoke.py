@@ -17,6 +17,7 @@ def run(profile):
     assert result['sandbox'] and result['contextIsolation'] and not result['nodeIntegration'], result
     assert result['renderer']['require'] == 'undefined' and result['renderer']['process'] == 'undefined', result
     assert result['renderer']['roleSwitch'] and result['renderer']['aliasEdit'], result
+    assert result['renderer']['pinFlow'] and result['renderer']['nearbyList'], result
     assert result['worker'] == 'ready', result
     return result
 
@@ -31,5 +32,5 @@ if __name__ == '__main__':
     b = run(first)
     assert a['fingerprint'] == b['fingerprint'], 'Device identity changed on restart'
     assert a['fingerprint'] != c['fingerprint'], 'Independent profiles reused identity'
-    print('Desktop renderer, restricted IPC, worker, role switching, alias editing, persistent and distinct identities passed.')
-    print(f'Screenshot: .peermesh-dev/{first}/smoke.png')
+    print('Desktop renderer, restricted IPC, worker, role switching, PIN display/regeneration, nearby list, alias editing and persistent identities passed.')
+    print(f'PIN screenshot: .peermesh-dev/{first}/smoke-pin.png')

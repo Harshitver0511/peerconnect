@@ -4,12 +4,16 @@ import { networkInterfaces } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import { DirectTransport } from '../network/transport.mjs';
 import { LanDiscovery } from '../network/discovery.mjs';
+import { beginPinLogin, challengePin, createPairingPin, finishPinLogin, verifyPinLogin } from '../network/pin.mjs';
 import { LocalStore, probeWorker, runTask } from './local.mjs';
 import { deterministicPlan, validatePlan } from '../ai/planner.mjs';
-import { alias, caps, defaultCaps, decodeInvite, encodeInvite, HEARTBEAT_MS, jobInput, LEASE_MS, result, telemetry } from '../protocol/contracts.mjs';
+import { alias, caps, defaultCaps, decodeInvite, encodeInvite, HEARTBEAT_MS, jobInput, LEASE_MS, pinConnection, result, telemetry } from '../protocol/contracts.mjs';
 
 const ATTEMPT_TIMEOUT_MS = 60000;
 const MAX_ATTEMPTS = 3;
+const PAIRING_MS = 120000;
+const PIN_EXCHANGE_MS = 15000;
+const MAX_PAIRING_ATTEMPTS = 5;
 const activeStates = new Set(['queued', 'offered', 'running']);
 const now = () => performance.now();
 const addresses = () => [...new Set(Object.values(networkInterfaces()).flat().filter(x => x?.family === 'IPv4' && !x.internal).map(x => x.address)), '127.0.0.1'];
@@ -82,13 +86,23 @@ export class MeshController extends EventEmitter {
   }
   snapshot() {
     const share = this.share;
+    const invitation = share?.invitation;
+    const activePin = invitation && invitation.deadline > now() && invitation.attempts < MAX_PAIRING_ATTEMPTS;
     return {
       alias: this.alias, role: this.role, fingerprint: this.identity.fingerprint,
       worker: this.worker, error: this.error, caps: this.settings,
       nearby: [...(this.discovery?.peers.values() || [])].filter(peer => peer.fingerprint !== this.identity.fingerprint),
       knownPeers: Object.entries(this.knownPeers).map(([fingerprint, value]) => ({ fingerprint, ...value })),
       nodes: [...this.nodes.values()].map(node => ({ fingerprint: node.channel.fingerprint, alias: node.alias, state: !node.session ? 'Pairing' : node.paused ? 'Paused' : node.active || node.busy ? 'Busy' : 'Available', caps: node.caps, telemetry: node.telemetry, route: 'Direct TLS' })),
-      share: share ? { state: share.stopping ? 'Stopping' : share.lease ? share.paused ? 'Paused' : share.running ? 'Busy' : 'Sharing' : 'Available', invitation: share.invitation?.text || null, expires: share.invitation?.expires || null, host: share.lease?.alias || null, hostFingerprint: share.lease?.channel.fingerprint || null } : null,
+      share: share ? {
+        state: share.stopping ? 'Stopping' : share.lease ? share.paused ? 'Paused' : share.running ? 'Busy' : 'Sharing' : 'Available',
+        pin: activePin ? invitation.registration.pin : null,
+        invitation: invitation?.text || null,
+        expires: activePin ? invitation.expires : null,
+        attemptsRemaining: activePin ? MAX_PAIRING_ATTEMPTS - invitation.attempts : 0,
+        host: share.lease?.alias || null,
+        hostFingerprint: share.lease?.channel.fingerprint || null,
+      } : null,
       pairing: this.pending ? { id: this.pending.id, alias: this.pending.alias, fingerprint: this.pending.channel.fingerprint, expires: this.pending.expires } : null,
       jobs: this.jobs, events: this.events, plan: this.pendingPlan,
     };
@@ -135,13 +149,17 @@ export class MeshController extends EventEmitter {
   newInvitation() {
     const share = this.share;
     if (!share?.server || share.lease || this.pending || share.stopping) throw new Error('Provider is not available for pairing');
-    const value = { v: 1, token: randomBytes(32).toString('base64url'), fingerprint: this.identity.fingerprint, alias: this.alias, addresses: this.dialAddresses(), port: share.server.address().port, expires: Date.now() + 120000 };
-    share.invitation = { token: value.token, text: encodeInvite(value), expires: value.expires, deadline: now() + 120000, attempts: 0 };
+    const registration = createPairingPin(this.identity.fingerprint, share.lastPin);
+    share.lastPin = registration.pin;
+    const value = { v: 1, token: randomBytes(32).toString('base64url'), fingerprint: this.identity.fingerprint, alias: this.alias, addresses: this.dialAddresses(), port: share.server.address().port, expires: Date.now() + PAIRING_MS };
+    share.invitation = { token: value.token, text: encodeInvite(value), registration, expires: value.expires, deadline: now() + PAIRING_MS, attempts: 0 };
     this.changed();
   }
   acceptChannel(channel) {
     this.incoming.add(channel);
-    const timeout = setTimeout(() => { if (!this.pending || this.pending.channel !== channel) { if (this.share?.lease?.channel !== channel) channel.close(); } }, 5000);
+    const timeout = setTimeout(() => {
+      if (this.pending?.channel !== channel && this.share?.lease?.channel !== channel) channel.close();
+    }, PIN_EXCHANGE_MS);
     channel.on('closed', () => {
       clearTimeout(timeout); this.incoming.delete(channel);
       if (this.pending?.channel === channel) { this.pending = null; this.changed(); }
@@ -150,20 +168,50 @@ export class MeshController extends EventEmitter {
     channel.on('fault', () => {});
     channel.on('message', message => this.providerMessage(channel, message));
   }
-  deny(channel, reason) { channel.send({ type: 'DENY', reason }); channel.socket.end(); }
+  deny(channel, reason) {
+    channel.denied = true;
+    channel.send({ type: 'DENY', reason });
+    channel.socket.end();
+  }
+  requestApproval(channel, invitation, peerAlias) {
+    this.share.invitation = null;
+    this.pending = { id: randomUUID(), alias: peerAlias, channel, expires: invitation.expires, deadline: invitation.deadline };
+    channel.send({ type: 'PENDING' });
+    this.event('pairing', `${peerAlias} requests permission to use this device`);
+  }
   providerMessage(channel, message) {
     const share = this.share;
-    if (!share || share.stopping) { channel.close(); return; }
-    if (message.type === 'PAIR') {
+    if (!share || share.stopping || channel.denied) { channel.close(); return; }
+    if (message.type === 'PAIR' || message.type === 'PIN_START') {
       if (share.lease || this.pending) { this.deny(channel, 'Provider already has a host or pending request'); return; }
       const invitation = share.invitation;
-      if (!invitation || invitation.deadline < now() || invitation.attempts >= 5) { this.deny(channel, 'PAIR_EXPIRED'); return; }
+      if (!invitation || invitation.deadline < now() || invitation.attempts >= MAX_PAIRING_ATTEMPTS) { this.deny(channel, 'PIN expired or attempt limit reached. Ask the provider for a new PIN.'); return; }
+      if (channel.pinExchange) { this.deny(channel, 'A PIN exchange is already active'); return; }
       invitation.attempts++;
-      if (!timingSafeEqual(Buffer.from(invitation.token), Buffer.from(message.token))) { this.deny(channel, 'Invalid invitation'); return; }
-      share.invitation = null;
-      this.pending = { id: randomUUID(), alias: message.alias, channel, expires: invitation.expires, deadline: invitation.deadline };
-      channel.send({ type: 'PENDING' });
-      this.event('pairing', `${message.alias} requests permission to use this device`);
+      this.changed();
+      if (message.type === 'PAIR') {
+        if (!timingSafeEqual(Buffer.from(invitation.token), Buffer.from(message.token))) { this.deny(channel, 'Invalid invitation'); return; }
+        this.requestApproval(channel, invitation, message.alias);
+      } else {
+        try {
+          const challenge = challengePin(invitation.registration, message.request, this.identity.fingerprint);
+          channel.pinExchange = { invitation, alias: message.alias, serverLoginState: challenge.serverLoginState, deadline: Math.min(invitation.deadline, now() + PIN_EXCHANGE_MS) };
+          channel.send({ type: 'PIN_CHALLENGE', response: challenge.loginResponse });
+        } catch { this.deny(channel, 'PIN verification failed'); }
+      }
+      return;
+    }
+    if (message.type === 'PIN_FINISH') {
+      const exchange = channel.pinExchange;
+      channel.pinExchange = null;
+      if (!exchange || exchange.invitation !== share.invitation || exchange.deadline <= now() || share.lease || this.pending) {
+        this.deny(channel, 'PIN expired or already used. Ask for a new PIN.'); return;
+      }
+      try {
+        const verified = verifyPinLogin(exchange.serverLoginState, message.request, message.proof, channel.socket, channel.fingerprint, this.identity.fingerprint);
+        if (!verified) throw new Error('PIN channel binding failed');
+      } catch { this.deny(channel, 'PIN verification failed'); return; }
+      this.requestApproval(channel, exchange.invitation, exchange.alias);
       return;
     }
     const lease = share.lease;
@@ -187,7 +235,6 @@ export class MeshController extends EventEmitter {
     const lease = { channel: request.channel, alias: request.alias, sessionId: randomUUID(), epoch: 1, deadline: now() + LEASE_MS, ends: now() + this.settings.durationMinutes * 60000, hostKey: request.channel.fingerprint, caps: this.settings, attempts: new Set() };
     if (!this.store.grant({ sessionId: lease.sessionId, hostKey: lease.hostKey, epoch: lease.epoch, caps: lease.caps })) { this.deny(request.channel, 'Provider already leased'); return; }
     this.share.lease = lease;
-    this.discovery?.stopAdvertising();
     this.remember(request.alias, request.channel.fingerprint);
     lease.channel.send({ type: 'GRANT', sessionId: lease.sessionId, epoch: lease.epoch, alias: this.alias, caps: this.settings, telemetry: this.worker });
     this.event('session', `Approved ${request.alias} for ${this.settings.durationMinutes} minutes`);
@@ -261,29 +308,53 @@ export class MeshController extends EventEmitter {
     share.server?.close(); this.share = null;
     this.changed();
   }
+  refreshDiscovery() { this.discovery?.refresh(); this.changed(); }
   async connect(invitationText) {
-    if (this.role !== 'host') throw new Error('Switch to Host mode before connecting');
     const invitation = decodeInvite(invitationText);
-    if (invitation.fingerprint === this.identity.fingerprint) throw new Error('Cannot connect to your own device');
-    if (this.nodes.has(invitation.fingerprint) || this.connecting.has(invitation.fingerprint)) throw new Error('Already connected or connecting');
+    return this.connectTarget(invitation, { type: 'PAIR', token: invitation.token, alias: this.alias }, null, Math.max(1, invitation.expires - Date.now()));
+  }
+  async connectPin(input) {
+    const { fingerprint, pin } = pinConnection.parse(input);
+    const peer = this.discovery?.peers.get(fingerprint);
+    if (!peer) throw new Error('Computer is no longer discoverable. Refresh nearby computers.');
+    if (!peer.supportsPin) throw new Error('Update PeerMesh on this computer to use PIN pairing');
+    const login = beginPinLogin(pin);
+    return this.connectTarget(peer, { type: 'PIN_START', alias: this.alias, request: login.startLoginRequest }, login, PAIRING_MS);
+  }
+  async connectTarget(target, firstMessage, pinLogin, timeoutMs) {
+    if (this.role !== 'host' || this.shuttingDown) throw new Error('Switch to Host mode before connecting');
+    if (target.fingerprint === this.identity.fingerprint) throw new Error('Cannot connect to your own device');
+    if (this.nodes.has(target.fingerprint) || this.connecting.has(target.fingerprint)) throw new Error('Already connected or connecting');
     if (this.nodes.size + this.connecting.size >= 8) throw new Error('Cluster is full');
-    this.connecting.add(invitation.fingerprint);
+    this.connecting.add(target.fingerprint);
+    this.error = null;
+    this.changed();
     let channel;
-    try { channel = await this.transport.dial(invitation); } finally { this.connecting.delete(invitation.fingerprint); }
-    if (this.role !== 'host') { channel.close(); throw new Error('Host mode is no longer active'); }
-    const node = { alias: invitation.alias, channel, session: null, lastSeen: now(), deadline: now() + Math.max(1, invitation.expires - Date.now()), active: null, busy: false, paused: false };
+    try { channel = await this.transport.dial(target); } finally { this.connecting.delete(target.fingerprint); this.changed(); }
+    if (this.role !== 'host' || this.shuttingDown) { channel.close(); throw new Error('Host mode is no longer active'); }
+    const node = { alias: target.alias, channel, session: null, lastSeen: now(), deadline: now() + timeoutMs, active: null, busy: false, paused: false, pinLogin, pinVerified: pinLogin === null };
     this.nodes.set(channel.fingerprint, node);
     channel.on('message', message => this.hostMessage(node, message));
     channel.on('closed', () => this.nodeLost(node, 'Connection closed'));
     channel.on('fault', error => this.report(error.message.slice(0, 200)));
-    channel.send({ type: 'PAIR', token: invitation.token, alias: this.alias });
-    this.event('pairing', `Waiting for ${node.alias} to approve sharing`);
+    channel.send(firstMessage);
+    this.event('pairing', `Connecting to ${node.alias}`);
   }
   hostMessage(node, message) {
     if (this.nodes.get(node.channel.fingerprint) !== node) return;
-    if (message.type === 'PENDING' && !node.session) { this.changed(); return; }
+    if (message.type === 'PIN_CHALLENGE' && !node.session && node.pinLogin && !node.pinVerified) {
+      const login = node.pinLogin;
+      node.pinLogin = null;
+      try {
+        const finish = finishPinLogin(login, message.response, node.channel.socket, this.identity.fingerprint, node.channel.fingerprint);
+        node.pinVerified = true;
+        node.channel.send({ type: 'PIN_FINISH', request: finish.request, proof: finish.proof });
+      } catch { this.report('Incorrect PIN or pairing code changed. Check the PIN on the provider.'); this.nodeLost(node, 'PIN verification failed'); }
+      return;
+    }
+    if (message.type === 'PENDING' && !node.session && node.pinVerified) { this.event('pairing', `Waiting for ${node.alias} to approve sharing`); return; }
     if (message.type === 'DENY' && !node.session) { this.report(message.reason); this.nodeLost(node, message.reason); return; }
-    if (message.type === 'GRANT' && !node.session) {
+    if (message.type === 'GRANT' && !node.session && node.pinVerified) {
       node.session = { sessionId: message.sessionId, epoch: message.epoch }; node.alias = message.alias;
       node.caps = message.caps; node.telemetry = message.telemetry; node.lastSeen = now();
       this.remember(node.alias, node.channel.fingerprint);
@@ -310,6 +381,7 @@ export class MeshController extends EventEmitter {
   }
   nodeLost(node, reason) {
     if (this.nodes.get(node.channel.fingerprint) !== node) return;
+    node.pinLogin = null;
     this.nodes.delete(node.channel.fingerprint); node.channel.close();
     if (node.active) this.failAttempt(node, reason);
     this.event('network', `${node.alias}: ${reason}`);

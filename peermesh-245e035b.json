@@ -1,0 +1,13 @@
+{
+  "template": "monte_carlo_pi@1",
+  "params": {
+    "samples": 1000000,
+    "partitions": 4,
+    "seed": 42
+  },
+  "result": {
+    "samples": 1000000,
+    "hits": 784929,
+    "pi": 3.139716
+  }
+}

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { partitionJob } from '../packages/core/controller.mjs';
-import { caps, decodeInvite, defaultCaps, encodeInvite, jobInput, messageSchema, result } from '../packages/protocol/contracts.mjs';
+import { caps, decodeInvite, defaultCaps, encodeInvite, jobInput, messageSchema, pairingPin, result } from '../packages/protocol/contracts.mjs';
 import { deterministicPlan, validatePlan } from '../packages/ai/planner.mjs';
 
 test('partitioning preserves total samples and produces unique stable task IDs', () => {
@@ -37,4 +37,10 @@ test('deterministic plan is validated against current approved peer IDs', () => 
   assert.throws(() => validatePlan(plan, []), /availability/);
   assert.throws(() => validatePlan({ ...plan, preferredPeerIds: ['b'.repeat(64)] }, [peer]), /availability/);
   assert.throws(() => validatePlan({ ...plan, template: 'shell' }, [peer]));
+});
+
+test('four-digit pairing PINs preserve leading zeroes and wire messages cannot carry a raw PIN', () => {
+  assert.equal(pairingPin.parse('0007'), '0007');
+  for (const value of [7, '123', '12345', '12ab']) assert.equal(pairingPin.safeParse(value).success, false);
+  assert.equal(messageSchema.safeParse({ v: 1, seq: 1, type: 'PIN_START', alias: 'Host', pin: '1234', request: 'a'.repeat(128) }).success, false);
 });

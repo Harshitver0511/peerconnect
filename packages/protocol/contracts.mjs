@@ -7,6 +7,9 @@ export const LEASE_MS = 30000;
 export const uuid = z.string().uuid();
 export const fingerprint = z.string().regex(/^[a-f0-9]{64}$/);
 export const alias = z.string().trim().min(1).max(48);
+export const pairingPin = z.string().regex(/^\d{4}$/, 'Enter the four-digit PIN');
+export const pinConnection = z.strictObject({ fingerprint, pin: pairingPin });
+const opaqueRequest = length => z.string().length(length).regex(/^[a-zA-Z0-9_-]+$/);
 export const caps = z.strictObject({
   cpuSlots: z.literal(1), ramMiB: z.number().int().min(128).max(2048),
   cpuPercent: z.number().int().min(1).max(40), durationMinutes: z.number().int().min(1).max(60),
@@ -33,6 +36,9 @@ const session = { sessionId: uuid, epoch: z.number().int().positive() };
 const attempt = { ...session, taskId: uuid, attemptId: uuid };
 export const messageSchema = z.discriminatedUnion('type', [
   message('PAIR', { token: invite.shape.token, alias }),
+  message('PIN_START', { alias, request: opaqueRequest(128) }),
+  message('PIN_CHALLENGE', { response: opaqueRequest(427) }),
+  message('PIN_FINISH', { request: opaqueRequest(86), proof: fingerprint }),
   message('PENDING', {}),
   message('DENY', { reason: z.string().max(256) }),
   message('GRANT', { ...session, alias, caps, telemetry }),

@@ -16,6 +16,9 @@ test('actual mDNS advertisement reaches a separate local discovery instance', { 
     }
     assert.ok(host.peers.has(fingerprint), errors.join('; ') || 'mDNS advertisement timed out');
     assert.equal(host.peers.get(fingerprint).alias, 'PeerMesh discovery test');
+    assert.equal(host.peers.get(fingerprint).port, 54321);
+    assert.equal(host.peers.get(fingerprint).supportsPin, true);
+    assert.ok(host.peers.get(fingerprint).addresses.length > 0);
   } finally {
     provider.close(); host.close();
   }

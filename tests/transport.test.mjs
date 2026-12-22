@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { randomBytes } from 'node:crypto';
 import { generateIdentity } from '../packages/network/identity.mjs';
 import { DirectTransport } from '../packages/network/transport.mjs';
+import { beginPinLogin, challengePin, createPairingPin, finishPinLogin, verifyPinLogin } from '../packages/network/pin.mjs';
 
 test('real TLS loopback peers verify fingerprints and exchange validated frames', async () => {
   const host = generateIdentity(), provider = generateIdentity();
@@ -33,5 +34,27 @@ test('real TLS loopback peers verify fingerprints and exchange validated frames'
   } finally {
     for (const channel of channels) channel.close();
     accepted?.close(); await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test('PIN authentication proof is bound to the actual TLS connection', async () => {
+  const host = generateIdentity(), provider = generateIdentity();
+  const accepted = [];
+  const server = await new DirectTransport(provider).listen(channel => accepted.push(channel), 0, '127.0.0.1');
+  const target = { addresses: ['127.0.0.1'], port: server.address().port, fingerprint: provider.fingerprint };
+  const clients = [];
+  try {
+    for (let i = 0; i < 2; i++) clients.push(await new DirectTransport(host).dial(target));
+    for (let i = 0; accepted.length < 2 && i < 100; i++) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(accepted.length, 2);
+    const registration = createPairingPin(provider.fingerprint);
+    const login = beginPinLogin(registration.pin);
+    const challenge = challengePin(registration, login.startLoginRequest, provider.fingerprint);
+    const finish = finishPinLogin(login, challenge.loginResponse, clients[0].socket, host.fingerprint, provider.fingerprint);
+    assert.equal(verifyPinLogin(challenge.serverLoginState, finish.request, finish.proof, accepted[1].socket, host.fingerprint, provider.fingerprint), false);
+    assert.equal(verifyPinLogin(challenge.serverLoginState, finish.request, finish.proof, accepted[0].socket, host.fingerprint, provider.fingerprint), true);
+  } finally {
+    for (const channel of [...clients, ...accepted]) channel.close();
+    await new Promise(resolve => server.close(resolve));
   }
 });

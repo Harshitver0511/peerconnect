@@ -24,30 +24,37 @@ Gate: interactive desktop launches, role selection works, identity persists, wor
 
 ## Phase 2 — Discovery and verified pairing (PM-02, PM-03, PM-07)
 
-Status: direct loopback transport and local mDNS advertisement verified; physical LAN and libp2p spike pending.
+Status: direct TLS physical LAN execution confirmed by the user. Four-digit PIN discovery/pairing workflow, pairing failure suite and local libp2p compatibility experiment pass automated tests.
 
 - [x] Implement replaceable direct TLS transport with encrypted streams and certificate fingerprint verification; real loopback TLS test passes.
 - [x] Implement high-entropy single-use invitation, two-minute expiry, five invalid-token attempts, provider approval and explicit reject. Invitation/approval and competing host verified on loopback.
 - [x] Version and strictly validate bounded control frames, sequence ordering, authenticated session scope; reject duplicate-sequence message and wrong fingerprint in tests.
-- [ ] Test invitation expiry on provider, five failed attempts, denial, key changes and revocation across restart; schemas and runtime rules implemented.
+- [x] Test provider-side invitation expiry, five failed attempts, certificate fingerprint mismatch, explicit decline, same alias with different key, stale session epoch, and revocation across restart through actual TLS on loopback.
 - [x] Verify an actual mDNS advertisement reaches a separate local discovery instance using bonjour-service (`npm run test:discovery`).
 - [ ] Verify cross-device mDNS discovery, peer disappearance and privacy on physical LAN.
-- [ ] Validate Windows js-libp2p transport, mDNS, secure channel, stream muxing, reconnect and relay support; decide whether to adopt libp2p or package Go/Rust daemon. Direct TLS is currently the development transport.
-- [ ] Investigate reviewed PIN PAKE/SAS; retain high-entropy invite with out-of-band fingerprint confirmation until tested.
-- [ ] Test on two distinct consenting Windows devices and offline same-LAN connection.
+- [x] Validate Windows js-libp2p 3.6.0 TCP, Noise, Yamux, mDNS, explicit reconnect, local circuit relay, and import of existing RSA device identity. Isolated compatibility suite passed under Node.js 24 and Electron 45.8.2. See [experiment](experiments/libp2p/README.md).
+- [ ] Integrate versioned libp2p transport adapter with verified certificate/public-key binding and compatibility for existing direct TLS invitations and trust records.
+- [ ] Run the full pairing, session, worker and recovery suite against the integrated libp2p adapter; validate physical LAN mDNS, reconnect and direct route before enabling by default.
+- [x] Implement four-digit single-use PIN pairing using `@serenity-kit/opaque` 1.1.0 with the proof bound to the TLS session and device fingerprints. PIN is never included in a peer wire message. Retain provider approval, two-minute expiry and five attempts per generation. A proof copied to a different real TLS connection was rejected in the transport test.
+- [x] Display the four-digit PIN and regeneration action in Share mode. Display all discoverable sharing computers with alias, address and device ID on Host overview and Peers. Select a computer and connect directly using its PIN. Real mDNS and PIN-based multi-provider execution integration test passed, including incorrect PINs, exhausted attempts, regenerated PIN, duplicate aliases and provider removal.
+- [ ] Repeat the updated PIN workflow on two physical Windows computers. Verify offline LAN operation and independent security review of the PIN integration before release.
+- [x] Test pairing and execution on two consenting Windows devices on the same LAN. User confirmed the workflow; host journal records approved remote provider and completed distributed job `245e035b`.
+- [ ] Verify same-LAN operation with internet unavailable.
 
 Gate: verified peers connect on a real LAN; stale, malformed and unapproved requests fail.
 
 ## Phase 3 — Exclusive sharing and worker safety (PM-04, PM-05)
 
-Status: exclusive lease, worker and stop exercised in loopback; full hardware policy pending.
+Status: exclusive lease, worker and stop exercised in loopback; provider Stop confirmed in the physical LAN test; full hardware policy pending.
 
 - [x] Transactional exclusive provider lease with one active row, explicit grant, scoped session ID and epoch; SQLite and competing-host loopback tests pass.
 - [x] Implement heartbeat, lease deadline and session-duration limit; host disconnect triggers release and worker cancellation in loopback recovery test.
 - [x] Enforce registered CPU task schemas independently in Python; limit CPU and RAM with Windows Job Objects. Actual supervised worker process test passes.
 - [x] Implement local CPU/RAM admission, one task per provider, GPU off, plugged-only default and configurable duration.
 - [x] Demonstrate owner Stop mid-task and successful reassignment to a remaining provider in loopback integration.
-- [ ] Verify pause/resume, lease expiry without socket close, cancellation cleanup and concurrent explicit Stop with separate processes/devices.
+- [x] User confirmed stopping sharing in the physical LAN acceptance workflow; host journal records session termination after completed job.
+- [x] Verify local monotonic lease expiry terminates an authenticated connection and releases sharing when the socket is open; integration test injects an expired deadline.
+- [ ] Verify pause/resume, cancellation cleanup and concurrent explicit Stop with separate processes/devices.
 - [ ] Verify battery unplug, foreground load and thermal pause policy; implement foreground/thermal monitoring and admission thresholds. Battery telemetry and pause on unavailable resources implemented.
 - [ ] Test CPU/RAM enforcement under stress, orphan process cleanup after parent crashes, and unsupported hardware; Windows Job Object configuration exercised, independent limits measurement outstanding.
 - [ ] Verify Share console, resource controls, tray status, emergency stop and close-window behavior in Electron. Source implemented.
@@ -57,14 +64,15 @@ Gate: competing host denied, owner Stop wins, no worker process survives stop or
 
 ## Phase 4 — Distributed CPU workloads (PM-06, PM-07)
 
-Status: Monte Carlo vertical slice verified on one computer through the normal Node-to-Python subprocess path with real separate Python workers.
+Status: Monte Carlo vertical slice verified through normal subprocess loopback and on two physical Windows devices.
 
 - [x] Versioned Monte Carlo PI registry, deterministic seed partitions, bounds, result schema and reducer.
 - [x] Job/task/attempt journal persisted before offers, result commit, result ACK, stale-attempt checks and cancellation; loopback aggregate matches local seeded baseline across two approved providers.
 - [x] Strictly reject unregistered template, arbitrary parameters, invalid samples and impossible result counts in unit tests.
 - [ ] Add normalized jobs, tasks, attempts, and result tables with unique task-result key; current SQLite journal commits a transactional snapshot.
 - [ ] Verify late and duplicate result ACK/rejection, terminal errors, result count tampering and cancellation race under replay injection; source handles current attempt and identical completed-result ACK.
-- [ ] Verify job wizard preview/confirm, task progress, cancellation and JSON result export through normal desktop UI. Source implemented and bundle/type-check pass.
+- [x] User completed a job through the desktop wizard and exported JSON. Job `245e035b` committed four partitions, each with one successful attempt. Independently recomputed 784,929 hits in 1,000,000 samples with four partitions and seed 42, producing π = 3.139716, matching the exported file exactly.
+- [ ] Verify desktop job cancellation and its effect on active provider work.
 - [ ] Add ML parameter sweep adapter with deterministic seeds, validated inputs and reducer.
 - [ ] Implement bounded blob manifests, chunk transfer, content hashes, quotas, resumable chunks, temp cleanup and cache retention.
 - [ ] Package signed workload manifests, validate installed registry versions independently, verify data-transfer privacy and input file selection.
@@ -152,3 +160,20 @@ Gate: all applicable blueprint release gates pass with real hardware and reviewe
 - `npm run test:desktop` passed on Electron 45.8.2 with normal renderer load, actual restricted IPC, worker readiness, role changes, alias editing, two independent concurrent profiles and persisted identity after restart.
 - `npm run test:discovery` passed with a real mDNS advertisement. Registry access is available for the pending libp2p compatibility spike.
 - Next milestone: pair two physical Windows computers on the same LAN, confirm fingerprints, execute the seeded CPU workload and test provider Stop. Validate the libp2p transport before remote connectivity work.
+
+### 2026-12-22 — First physical LAN acceptance
+
+- User confirmed the two-computer Host/Share workflow and exported `peermesh-245e035b.json`.
+- Checked the export against an independent Python seeded reference. Four partitions of 250,000 samples produced 196,248, 196,323, 196,012 and 196,346 hits, totaling 784,929. The exported π estimate is 3.139716 and all values exactly match the reference.
+- Read the local SQLite job journal in read-only mode. The job was distributed (`local: false`), completed all four partitions using one remote provider, and recorded one attempt per partition. The event history records provider approval and subsequent disconnection/stop.
+- Physical pairing and the first remote CPU job are now verified. Three-provider tests, offline LAN verification, measured resource limits and recovery fault tests on physical hardware remain open.
+- Extended the real TLS integration suite to cover expired invitations, wrong certificates, five invalid attempts, explicit decline, a same-alias device with a different key, stale lease epoch, monotonic lease expiry and revoked trust after restart. Both normal integration tests and both Python-supervised loopback tests passed. The ten unit tests and type-check also passed.
+- Completed the isolated js-libp2p 3.6.0 compatibility experiment. Three tests passed on Node.js 24 and Electron 45.8.2: authenticated multiplexed TCP streams, device key import and reconnect, local mDNS and explicitly configured local circuit relay. Existing direct TLS remains the default desktop transport. App integration and cross-device libp2p checks are the next networking tasks.
+
+### 2026-12-22 — Four-digit PIN and automatic nearby discovery
+
+- Replaced the visible long invitation with a four-digit PIN, copy/regenerate actions, expiration, attempts remaining and the sharing device ID. OPAQUE authentication and TLS session binding keep the raw PIN out of LAN protocol messages.
+- Host Overview and Peers show discovered sharing computers automatically and offer direct PIN connection. Unique advertised service IDs distinguish identical display names, and a provider remains discoverable while explicitly sharing. Explicit provider approval and the exclusive lease remain required.
+- The Vite build, type-check, seven Node tests, five Python tests, mDNS test, all three real subprocess integration tests, three libp2p compatibility tests and actual Electron PIN-generation/nearby-list smoke tests passed.
+- The PIN integration test verified two discovered providers, expired and wrong PIN rejection, five-attempt lockout, regeneration, PIN consumption, confirmed sharing, matching distributed/local CPU results and removal of a stopped provider from the discovered list.
+- The updated physical two-computer PIN test remains open. Update both PCs to the new package lock and source before pairing again.

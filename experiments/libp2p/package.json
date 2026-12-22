@@ -1,0 +1,21 @@
+{
+  "name": "peermesh-libp2p-compatibility",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test --test-isolation=none compatibility.test.mjs"
+  },
+  "dependencies": {
+    "@libp2p/circuit-relay-v2": "4.2.21",
+    "@libp2p/crypto": "5.2.2",
+    "@libp2p/identify": "4.1.22",
+    "@libp2p/mdns": "12.0.42",
+    "@libp2p/noise": "17.0.14",
+    "@libp2p/tcp": "11.0.36",
+    "@libp2p/utils": "7.4.8",
+    "@libp2p/yamux": "8.0.14",
+    "@multiformats/multiaddr": "13.0.3",
+    "libp2p": "3.6.0"
+  }
+}

@@ -23,13 +23,13 @@ After Phase 5, package a private LAN alpha for consenting friends using the veri
 
 - Start with one real vertical slice. Pair a provider, approve one bounded CPU task, commit its result and stop safely. Increase to multiple workers and fault recovery once the slice works.
 - Keep the renderer restricted. The Electron main process owns identity, network access, policy, SQLite, local process execution and result export. Python independently validates the registered workload.
-- Keep the network replaceable. The current development transport uses mutual TLS certificates and fingerprint-pinned, high-entropy invitations. The blueprint's js-libp2p compatibility spike and remote routing remain planned.
+- Keep the network replaceable. The current development transport uses mutual TLS certificates and fingerprint-pinned local discovery. The LAN workflow uses a single-use four-digit PIN with OPAQUE authentication, TLS session binding and provider approval. High-entropy invitations remain supported by the existing protocol. The js-libp2p compatibility spike passed and remote routing remains planned.
 - Persist durable state before dispatch. Use stable task IDs and unique attempt IDs. Retry only unfinished idempotent work within the bounded policy.
 - Use deterministic placement and plan validation. Optional AI can propose bounded plans only through the same validated execution interface.
 - Run automated unit, protocol, worker and loopback tests each change. Physical-device tests are required for LAN discovery, Windows resource enforcement, multi-machine performance, GPU and WAN paths.
 
 ## Starting milestone
 
-The current development version has a verified direct TLS loopback CPU prototype, normal Python subprocess execution, local mDNS discovery and a functioning Electron renderer. Two independent desktop profiles passed the smoke test. The next gate is physical LAN pairing and execution on separate Windows computers.
+The current development version has a verified direct TLS CPU prototype, normal Python subprocess execution, local mDNS discovery and a functioning Electron renderer. Two independent desktop profiles passed the smoke test. The user confirmed physical LAN pairing and execution on separate Windows computers, with an exported result matching a deterministic reference. Pairing failure tests and the isolated libp2p compatibility experiment also passed. The next networking gate is integrating the versioned libp2p adapter while preserving the tested connection path and trusted identities, followed by physical-device validation. Provider safety and larger multi-provider acceptance tests remain priority gates.
 
 All remaining engineering tasks and acceptance checks are tracked in [TODO.md](../TODO.md). Complete phase gates in order, and keep security, correctness and provider consent ahead of advanced compatibility or release polish.

@@ -16,7 +16,7 @@ export class PeerChannel extends EventEmitter {
     socket.on('data', data => this.receive(data));
     socket.on('close', () => this.emit('closed'));
     socket.on('error', error => this.emit('fault', error));
-    socket.setTimeout(45000, () => this.close());
+    socket.setTimeout(125000, () => this.close());
   }
   receive(data) {
     this.buffer = Buffer.concat([this.buffer, data]);
